@@ -45,7 +45,7 @@ def compute_forgetting_statistics(diag_stats, npresentations):
                 presentations_needed_to_learn[example_id] = 0
 
             # Find the misclassication margin for each presentation of the example
-            margins_per_presentation = np.array(
+            margins_per_presentation[example_id] = np.array(
                 example_stats[2][:npresentations])
 
             # Find the presentation at which the example was first learned, 
@@ -178,6 +178,7 @@ if __name__ == "__main__":
             unlearned_per_presentation_all, first_learned_all, args.epochs)
 
         # Save sorted output
+        os.makedirs(args.output_dir, exist_ok=True)
         if args.output_name.endswith('.pkl'):
             with open(os.path.join(args.output_dir, args.output_name),
                       'wb') as fout:

@@ -3,7 +3,6 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from torch.autograd import Variable
 
 
 def conv3x3(in_planes, out_planes, stride=1):
@@ -113,7 +112,7 @@ def ResNet152(num_classes=10):
 
 def test_resnet():
     net = ResNet50()
-    y = net(Variable(torch.randn(1,3,32,32)))
+    y = net(torch.randn(1,3,32,32))
     print(y.size())
 
 # test_resnet()

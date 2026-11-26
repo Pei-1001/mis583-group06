@@ -5,7 +5,7 @@ class CSVLogger():
     def __init__(self, args, fieldnames, filename='log.csv'):
 
         self.filename = filename
-        self.csv_file = open(filename, 'w')
+        self.csv_file = open(filename, 'w', newline='')
 
         # Write model configuration at top of csv
         writer = csv.writer(self.csv_file)
