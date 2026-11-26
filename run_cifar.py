@@ -17,7 +17,6 @@ from torch.optim.lr_scheduler import MultiStepLR
 from torchvision.utils import make_grid
 from torchvision import datasets, transforms
 
-from Cutout.util.misc import CSVLogger
 from Cutout.util.cutout import Cutout
 
 from Cutout.model.resnet import ResNet18
@@ -69,13 +68,13 @@ def train(args, model, device, trainset, model_optimizer, epoch,
 
     # Get permutation to shuffle trainset
     trainset_permutation_inds = npr.permutation(
-        np.arange(len(trainset.train_labels)))
+        np.arange(len(trainset.targets)))
 
     print('\n=> Training Epoch #%d' % (epoch))
 
     batch_size = args.batch_size
     for batch_idx, batch_start_ind in enumerate(
-            range(0, len(trainset.train_labels), batch_size)):
+            range(0, len(trainset.targets), batch_size)):
 
         # Get trainset indices for batch
         batch_inds = trainset_permutation_inds[batch_start_ind:
@@ -87,7 +86,7 @@ def train(args, model, device, trainset, model_optimizer, epoch,
             transformed_trainset.append(trainset.__getitem__(ind)[0])
         inputs = torch.stack(transformed_trainset)
         targets = torch.LongTensor(
-            np.array(trainset.train_labels)[batch_inds].tolist())
+            np.array(trainset.targets)[batch_inds].tolist())
 
         # Map to available device
         inputs, targets = inputs.to(device), targets.to(device)
@@ -151,6 +150,7 @@ def train(args, model, device, trainset, model_optimizer, epoch,
 #
 # example_stats: dictionary containing statistics accumulated over every presentation of example
 #
+@torch.no_grad()
 def test(epoch, model, device, example_stats):
     global best_acc
     test_loss = 0.
@@ -161,20 +161,20 @@ def test(epoch, model, device, example_stats):
     model.eval()
 
     for batch_idx, batch_start_ind in enumerate(
-            range(0, len(test_dataset.test_labels), test_batch_size)):
+            range(0, len(test_dataset.targets), test_batch_size)):
 
         # Get batch inputs and targets
         transformed_testset = []
         for ind in range(
                 batch_start_ind,
                 min(
-                    len(test_dataset.test_labels),
+                    len(test_dataset.targets),
                     batch_start_ind + test_batch_size)):
             transformed_testset.append(test_dataset.__getitem__(ind)[0])
         inputs = torch.stack(transformed_testset)
         targets = torch.LongTensor(
             np.array(
-                test_dataset.test_labels)[batch_start_ind:batch_start_ind +
+                test_dataset.targets)[batch_start_ind:batch_start_ind +
                                           test_batch_size].tolist())
 
         # Map to available device
@@ -311,12 +311,17 @@ args_dict = vars(args)
 print(args_dict)
 save_fname = '__'.join(
     '{}_{}'.format(arg, args_dict[arg]) for arg in ordered_args)
+if len(save_fname.encode('utf-8')) > 180:
+    import hashlib
+    save_fname = '{}__seed_{}__{}'.format(
+        args.dataset, args.seed, hashlib.sha256(save_fname.encode('utf-8')).hexdigest()[:16])
 
 # Set appropriate devices
 args.cuda = not args.no_cuda and torch.cuda.is_available()
 use_cuda = args.cuda
 device = torch.device("cuda" if use_cuda else "cpu")
-cudnn.benchmark = True  # Should make training go faster for large models
+print("Using device:", device)
+cudnn.benchmark = use_cuda  # Should make training go faster for large models
 
 # Set random seed for initialization
 torch.manual_seed(args.seed)
@@ -349,33 +354,33 @@ os.makedirs(args.output_dir, exist_ok=True)
 if args.dataset == 'cifar10':
     num_classes = 10
     train_dataset = datasets.CIFAR10(
-        root='/tmp/data/',
+        root='./data/',
         train=True,
         transform=train_transform,
         download=True)
 
     test_dataset = datasets.CIFAR10(
-        root='/tmp/data/',
+        root='./data/',
         train=False,
         transform=test_transform,
         download=True)
 elif args.dataset == 'cifar100':
     num_classes = 100
     train_dataset = datasets.CIFAR100(
-        root='/tmp/data/',
+        root='./data/',
         train=True,
         transform=train_transform,
         download=True)
 
     test_dataset = datasets.CIFAR100(
-        root='/tmp/data/',
+        root='./data/',
         train=False,
         transform=test_transform,
         download=True)
 
 # Get indices of examples that should be used for training
 if args.sorting_file == 'none':
-    train_indx = np.array(range(len(train_dataset.train_labels)))
+    train_indx = np.array(range(len(train_dataset.targets)))
 else:
     try:
         with open(
@@ -393,12 +398,12 @@ else:
 
     # Remove the corresponding elements
     train_indx = np.setdiff1d(
-        range(len(train_dataset.train_labels)), elements_to_remove)
+        range(len(train_dataset.targets)), elements_to_remove)
 
 if args.keep_lowest_n < 0:
     # Remove remove_n number of examples from the train set at random
     train_indx = npr.permutation(np.arange(len(
-        train_dataset.train_labels)))[:len(train_dataset.train_labels) -
+        train_dataset.targets)))[:len(train_dataset.targets) -
                                       args.remove_n]
 
 elif args.remove_subsample:
@@ -411,16 +416,16 @@ elif args.remove_subsample:
                             np.array(ordered_indx)[args.keep_lowest_n:]))
 
 # Reassign train data and labels
-train_dataset.train_data = train_dataset.train_data[train_indx, :, :, :]
-train_dataset.train_labels = np.array(
-    train_dataset.train_labels)[train_indx].tolist()
+train_dataset.data = train_dataset.data[train_indx, :, :, :]
+train_dataset.targets = np.array(
+    train_dataset.targets)[train_indx].tolist()
 
 # Introduce noise to images if specified
 if args.noise_percent_pixels:
     for ind in range(len(train_indx)):
-        image = train_dataset.train_data[ind, :, :, :]
+        image = train_dataset.data[ind, :, :, :]
         noisy_image = noisy(image, args.noise_percent_pixels, args.noise_std_pixels)
-        train_dataset.train_data[ind, :, :, :] = noisy_image
+        train_dataset.data[ind, :, :, :] = noisy_image
 
 # Introduce noise to labels if specified
 if args.noise_percent_labels:
@@ -429,9 +434,9 @@ if args.noise_percent_labels:
     with open(fname + "_changed_labels.txt", "w") as f:
 
         # Compute number of labels to change
-        nlabels = len(train_dataset.train_labels)
+        nlabels = len(train_dataset.targets)
         nlabels_to_change = int(args.noise_percent_labels * nlabels / 100)
-        nclasses = len(np.unique(train_dataset.train_labels))
+        nclasses = len(np.unique(train_dataset.targets))
         print('flipping ' + str(nlabels_to_change) + ' labels')
 
         # Randomly choose which labels to change, get indices
@@ -445,7 +450,7 @@ if args.noise_percent_labels:
             label_choices = np.arange(nclasses)
 
             # Get true label to remove it from the choices
-            true_label = train_dataset.train_labels[label_ind_to_change]
+            true_label = train_dataset.targets[label_ind_to_change]
 
             # Remove true label from choices
             label_choices = np.delete(
@@ -454,14 +459,14 @@ if args.noise_percent_labels:
 
             # Get new label and relabel the example with it
             noisy_label = npr.choice(label_choices, 1)
-            train_dataset.train_labels[label_ind_to_change] = noisy_label[0]
+            train_dataset.targets[label_ind_to_change] = noisy_label[0]
 
             # Write the example index from the original example order, the old, and the new label
             f.write(
                 str(train_indx[label_ind_to_change]) + ' ' + str(true_label) +
                 ' ' + str(noisy_label[0]) + '\n')
 
-print('Training on ' + str(len(train_dataset.train_labels)) + ' examples')
+print('Training on ' + str(len(train_dataset.targets)) + ' examples')
 
 # Setup model
 if args.model == 'resnet18':
@@ -478,9 +483,8 @@ else:
         'Specified model not recognized. Options are: resnet18 and wideresnet')
 
 # Setup loss
-model = model.cuda()
-criterion = nn.CrossEntropyLoss().cuda()
-criterion.__init__(reduce=False)
+model = model.to(device)
+criterion = nn.CrossEntropyLoss(reduction='none').to(device)
 
 # Setup optimizer
 if args.optimizer == 'adam':
@@ -515,7 +519,7 @@ for epoch in range(args.epochs):
 
     # Update optimizer step
     if args.optimizer == 'sgd':
-        scheduler.step(epoch)
+        scheduler.step()
 
     # Save the stats dictionary
     fname = os.path.join(args.output_dir, save_fname)
