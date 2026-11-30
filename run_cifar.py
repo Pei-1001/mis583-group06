@@ -6,6 +6,7 @@ import time
 import os
 import sys
 import pickle
+import json
 
 import torch
 import torch.nn as nn
@@ -21,6 +22,8 @@ from Cutout.util.cutout import Cutout
 
 from Cutout.model.resnet import ResNet18
 from Cutout.model.wide_resnet import WideResNet
+from forgetting_augmentation import (load_ranking, build_magnitudes,
+                                     PerExampleAugmentation)
 
 
 # Format time for printing purposes
@@ -307,6 +310,14 @@ parser.add_argument(
 
 parser.add_argument(
     '--output_dir', required=True, help='directory where to save results')
+parser.add_argument('--augmentation_policy', default='weak',
+                    choices=['weak', 'strong', 'random-strong', 'graded'])
+parser.add_argument('--augmentation_ranking', help='path to the shared forgetting ranking')
+parser.add_argument('--augmentation_n', type=int, help='number of samples selected for augmentation')
+parser.add_argument('--augmentation_magnitude', type=int, default=9)
+parser.add_argument('--augmentation_num_ops', type=int, default=2)
+parser.add_argument('--augmentation_threshold', type=int,
+                    help='positive cumulative forgetting count threshold for graded augmentation')
 # Enter all arguments that you want to be in the filename of the saved output
 ordered_args = [
     'dataset', 'data_augmentation', 'cutout', 'seed', 'sorting_file',
@@ -316,10 +327,29 @@ ordered_args = [
 
 # Parse arguments and setup name of output file with forgetting stats
 args = parser.parse_args()
+if args.augmentation_policy != 'weak':
+    if (args.dataset != 'cifar10' or not args.data_augmentation or not args.cutout
+            or args.remove_n or args.remove_subsample or args.keep_lowest_n != 0
+            or args.sorting_file != 'none' or args.noise_percent_labels
+            or args.noise_percent_pixels):
+        parser.error('Step 5 requires full CIFAR-10 with data augmentation and Cutout.')
+    if (not args.augmentation_ranking or args.augmentation_n is None
+            or not 1 <= args.augmentation_n <= 50000
+            or not 1 <= args.augmentation_magnitude <= 30
+            or args.augmentation_num_ops < 1):
+        parser.error('Supply --augmentation_ranking, --augmentation_n (1-50000), magnitude (1-30) and positive num_ops.')
+    if (args.augmentation_policy == 'graded'
+            and (args.augmentation_threshold is None or args.augmentation_threshold <= 0)):
+        parser.error('Graded augmentation requires --augmentation_threshold > 0.')
 args_dict = vars(args)
 print(args_dict)
 save_fname = '__'.join(
     '{}_{}'.format(arg, args_dict[arg]) for arg in ordered_args)
+if args.augmentation_policy != 'weak':
+    save_fname = (f'cifar10__{args.model}__seed_{args.seed}__'
+                  f'policy_{args.augmentation_policy}__n_{args.augmentation_n}__'
+                  f'm_{args.augmentation_magnitude}__ops_{args.augmentation_num_ops}__'
+                  f'F_{args.augmentation_threshold}__epochs_{args.epochs}')
 
 # Set appropriate devices
 args.cuda = not args.no_cuda and torch.cuda.is_available()
@@ -469,6 +499,28 @@ if args.noise_percent_labels:
             f.write(
                 str(train_indx[label_ind_to_change]) + ' ' + str(true_label) +
                 ' ' + str(noisy_label[0]) + '\n')
+
+if args.augmentation_policy != 'weak':
+    indices, counts, ranking_sha = load_ranking(
+        args.augmentation_ranking, len(train_dataset.targets))
+    magnitudes = build_magnitudes(
+        indices, counts, args.augmentation_policy, args.augmentation_n,
+        args.augmentation_magnitude, args.augmentation_threshold, args.seed)
+    # Insert RandAugment after crop/flip and before tensor conversion.
+    split = next(i for i, t in enumerate(train_transform.transforms)
+                 if isinstance(t, transforms.ToTensor))
+    train_dataset = PerExampleAugmentation(
+        train_dataset, train_indx, magnitudes, train_transform,
+        train_transform.transforms[:split], train_transform.transforms[split:],
+        args.augmentation_num_ops)
+    metadata = dict(vars(args), ranking_sha256=ranking_sha,
+                    augmented_samples=int(np.count_nonzero(magnitudes)),
+                    magnitude_histogram=np.bincount(magnitudes, minlength=31).tolist())
+    with open(os.path.join(args.output_dir, save_fname + '__augmentation.json'), 'w') as f:
+        json.dump(metadata, f, indent=2)
+    np.save(os.path.join(args.output_dir, save_fname + '__magnitudes.npy'), magnitudes)
+    print('Augmentation policy:', args.augmentation_policy,
+          '| samples receiving RandAugment:', metadata['augmented_samples'])
 
 print('Training on ' + str(len(train_dataset.targets)) + ' examples')
 
