@@ -25,7 +25,8 @@ def load_ranking(path, size):
 
 def build_magnitudes(indices, counts, policy, n, magnitude, threshold, seed):
     """Return RandAugment magnitudes indexed by original CIFAR-10 sample ID."""
-    if policy not in ("strong", "random-strong", "graded"):
+    if policy not in ("strong", "random-strong", "graded",
+                      "high-forgetting-strong", "high-forgetting-graded"):
         raise ValueError("Unknown augmentation policy.")
     if not 1 <= n <= len(indices) or not 1 <= magnitude <= 30:
         raise ValueError("Require 1 <= n <= dataset size and 1 <= magnitude <= 30.")
@@ -36,6 +37,18 @@ def build_magnitudes(indices, counts, policy, n, magnitude, threshold, seed):
         result[selected] = magnitude
     elif policy == "strong":
         result[indices[:n]] = magnitude
+    elif policy == "high-forgetting-strong":
+        result[indices[-n:]] = magnitude
+    elif policy == "high-forgetting-graded":
+        selected_counts = counts[-n:]
+        minimum_magnitude = max(1, magnitude // 2)
+        score_range = selected_counts[-1] - selected_counts[0]
+        if score_range == 0:
+            result[indices[-n:]] = magnitude
+        else:
+            relative_scores = (selected_counts - selected_counts[0]) / score_range
+            scaled = minimum_magnitude + (magnitude - minimum_magnitude) * relative_scores
+            result[indices[-n:]] = np.rint(scaled).astype(np.int64)
     else:
         if threshold is None or threshold <= 0:
             raise ValueError("Graded augmentation requires a positive forgetting threshold.")

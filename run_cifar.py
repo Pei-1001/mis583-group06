@@ -311,7 +311,8 @@ parser.add_argument(
 parser.add_argument(
     '--output_dir', required=True, help='directory where to save results')
 parser.add_argument('--augmentation_policy', default='weak',
-                    choices=['weak', 'strong', 'random-strong', 'graded'])
+                    choices=['weak', 'strong', 'random-strong', 'graded',
+                             'high-forgetting-strong', 'high-forgetting-graded'])
 parser.add_argument('--augmentation_ranking', help='path to the shared forgetting ranking')
 parser.add_argument('--augmentation_n', type=int, help='number of samples selected for augmentation')
 parser.add_argument('--augmentation_magnitude', type=int, default=9)
