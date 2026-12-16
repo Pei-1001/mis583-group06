@@ -38,7 +38,14 @@ In these runs, 1,045 images (2.09%) had an aggregate score of zero. The lowest-r
 | High Strong | high-forgetting-strong | Highest-ranked 10,000 | Fixed at 9 |
 | High Graded | high-forgetting-graded | Highest-ranked 10,000 | 4–9, increasing with forgetting score |
 
-For a selected image with aggregate score $f$, Low Graded uses $\operatorname{round}(9[1-\min(f,14)/14])$. With the project ranking, High Graded uses $\operatorname{round}(4+5(f-101)/(224-101))$. The realized mean magnitude of High Graded is 5.2765. All six policies train on the complete 50,000-image set.
+For a selected image, let f be its aggregate forgetting score. With the project ranking, the magnitude rules are:
+
+~~~text
+Low Graded  = round(9 * (1 - min(f, 14) / 14))
+High Graded = round(4 + 5 * (f - 101) / (224 - 101))
+~~~
+
+The realized mean magnitude of High Graded is 5.2765. All six policies train on the complete 50,000-image set.
 
 ## Results
 
